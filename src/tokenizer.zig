@@ -72,7 +72,6 @@ pub const Tokenizer = struct {
     }
 
     pub fn next(self: *Tokenizer) Token {
-        var state: State = .start;
         var result: Token = .{
             .tag = undefined,
             .loc = .{
@@ -80,139 +79,10 @@ pub const Tokenizer = struct {
                 .end = undefined,
             },
         };
-        while (true) : (self.index += 1) {
-            const c = self.buffer[self.index];
-            switch (state) {
-                .start => switch (c) {
-                    0 => {
-                        if (self.index == self.buffer.len) {
-                            return .{
-                                .tag = .eof,
-                                .loc = .{
-                                    .start = self.index,
-                                    .end = self.index,
-                                },
-                            };
-                        }
-                        setLogState(&state, .invalid);
-                    },
-                    ' ', '\n', '\t', '\r' => {
-                        result.loc.start = self.index + 1;
-                    },
-                    '"' => {
-                        setLogState(&state, .string_literal_double);
-                        result.tag = .string_literal;
-                    },
-                    '\'' => {
-                        setLogState(&state, .string_literal_single);
-                        result.tag = .string_literal;
-                    },
-                    '#' => {
-                        setLogState(&state, .comment);
-                    },
-                    'a'...'z', '_' => {
-                        setLogState(&state, .identifier);
-                        result.tag = .identifier;
-                    },
-                    '(' => switch (self.mode) {
-                        .strict_no_parens, .extended_no_parens => result.loc.start = self.index + 1,
-                        .strict, .extended => {
-                            result.tag = .l_paren;
-                            self.index += 1;
-                            break;
-                        },
-                    },
-                    ')' => switch (self.mode) {
-                        .strict_no_parens, .extended_no_parens => result.loc.start = self.index + 1,
-                        .strict, .extended => {
-                            result.tag = .r_paren;
-                            self.index += 1;
-                            break;
-                        },
-                    },
-                    'A'...'Z' => {
-                        setLogState(&state, .function_name);
-                        result.tag = .word_function;
-                    },
-                    '@',
-                    ':',
-                    '!',
-                    '~',
-                    ',',
-                    '[',
-                    ']',
-                    '+',
-                    '-',
-                    '*',
-                    '/',
-                    '%',
-                    '^',
-                    '<',
-                    '>',
-                    '?',
-                    '&',
-                    '|',
-                    ';',
-                    '=',
-                    => {
-                        result.tag = .symbol_function;
-                        self.index += 1;
-                        break;
-                    },
-                    '0'...'9' => state = .integer_literal,
-                    else => state = .invalid,
-                },
-                .function_name => switch (c) {
-                    'A'...'Z', '_' => continue,
-                    else => {
-                        result.tag = .word_function;
-                        break;
-                    },
-                },
-                .identifier => switch (c) {
-                    'a'...'z', '0'...'9', '_' => continue,
-                    else => {
-                        result.tag = .identifier;
-                        break;
-                    },
-                },
-                .integer_literal => switch (c) {
-                    '0'...'9' => continue,
-                    else => {
-                        result.tag = .integer_literal;
-                        break;
-                    },
-                },
-                .string_literal_single => switch (c) {
-                    '\'' => {
-                        result.tag = .string_literal;
-                        self.index += 1;
-                        break;
-                    },
-                    '\n', '\t', '\r', ' '...'&', '('...'~' => continue,
-                    else => {
-                        if (self.mode == .strict) setLogState(&state, .invalid);
-                        continue;
-                    },
-                },
-                .string_literal_double => switch (c) {
-                    '"' => {
-                        result.tag = .string_literal;
-                        self.index += 1;
-                        break;
-                    },
-                    '\n', '\t', '\r', ' ', '!', '#'...'~' => continue,
-                    else => {
-                        if (self.mode == .strict) setLogState(&state, .invalid);
-                        continue;
-                    },
-                },
-                .comment => switch (c) {
-                    0 => {
-                        if (self.index != self.buffer.len) {
-                            setLogState(&state, .invalid);
-                            continue;
-                        }
+        state: switch (State.start) {
+            .start => switch (self.buffer[self.index]) {
+                0 => {
+                    if (self.index == self.buffer.len) {
                         return .{
                             .tag = .eof,
                             .loc = .{
@@ -220,30 +90,174 @@ pub const Tokenizer = struct {
                                 .end = self.index,
                             },
                         };
-                    },
-                    '\n' => {
-                        setLogState(&state, .start);
+                    }
+                    continue :state .invalid;
+                },
+                ' ', '\n', '\t', '\r' => {
+                    self.index += 1;
+                    result.loc.start = self.index;
+                    continue :state .start;
+                },
+                '"' => {
+                    result.tag = .string_literal;
+                    self.index += 1;
+                    continue :state .string_literal_double;
+                },
+                '\'' => {
+                    result.tag = .string_literal;
+                    self.index += 1;
+                    continue :state .string_literal_single;
+                },
+                '#' => {
+                    self.index += 1;
+                    continue :state .comment;
+                },
+                'a'...'z', '_' => {
+                    result.tag = .identifier;
+                    continue :state .identifier;
+                },
+                '(' => switch (self.mode) {
+                    .strict_no_parens, .extended_no_parens => {
                         result.loc.start = self.index + 1;
+                        continue :state .start;
                     },
-                    '\t', '\r', ' '...'~' => continue,
-                    else => {
-                        if (self.mode == .strict) setLogState(&state, .invalid);
-                        continue;
-                    },
-                },
-                .invalid => switch (c) {
-                    '\n' => {
+                    .strict, .extended => {
+                        result.tag = .l_paren;
                         self.index += 1;
-                        result.tag = .invalid;
-                        break;
                     },
-                    0 => {
-                        result.tag = .invalid;
-                        break;
-                    },
-                    else => continue,
                 },
-            }
+                ')' => switch (self.mode) {
+                    .strict_no_parens, .extended_no_parens => {
+                        result.loc.start = self.index + 1;
+                        continue :state .start;
+                    },
+                    .strict, .extended => {
+                        result.tag = .r_paren;
+                        self.index += 1;
+                    },
+                },
+                'A'...'Z' => {
+                    result.tag = .word_function;
+                    continue :state .function_name;
+                },
+                '@',
+                ':',
+                '!',
+                '~',
+                ',',
+                '[',
+                ']',
+                '+',
+                '-',
+                '*',
+                '/',
+                '%',
+                '^',
+                '<',
+                '>',
+                '?',
+                '&',
+                '|',
+                ';',
+                '=',
+                => {
+                    result.tag = .symbol_function;
+                    self.index += 1;
+                },
+                '0'...'9' => continue :state .integer_literal,
+                else => continue :state .invalid,
+            },
+            .function_name => switch (self.buffer[self.index]) {
+                'A'...'Z', '_' => {
+                    self.index += 1;
+                    continue :state .function_name;
+                },
+                else => result.tag = .word_function,
+            },
+            .identifier => switch (self.buffer[self.index]) {
+                'a'...'z', '0'...'9', '_' => {
+                    self.index += 1;
+                    continue :state .identifier;
+                },
+                else => result.tag = .identifier,
+            },
+            .integer_literal => switch (self.buffer[self.index]) {
+                '0'...'9' => {
+                    self.index += 1;
+                    continue :state .integer_literal;
+                },
+                else => result.tag = .integer_literal,
+            },
+            .string_literal_single => switch (self.buffer[self.index]) {
+                '\'' => {
+                    result.tag = .string_literal;
+                    self.index += 1;
+                },
+                '\n', '\t', '\r', ' '...'&', '('...'~' => {
+                    self.index += 1;
+                    continue :state .string_literal_single;
+                },
+                else => {
+                    if (self.mode == .strict) continue :state .invalid;
+                    self.index += 1;
+                    continue :state .string_literal_single;
+                },
+            },
+            .string_literal_double => switch (self.buffer[self.index]) {
+                '"' => {
+                    result.tag = .string_literal;
+                    self.index += 1;
+                },
+                '\n', '\t', '\r', ' ', '!', '#'...'~' => {
+                    self.index += 1;
+                    continue :state .string_literal_double;
+                },
+                else => {
+                    if (self.mode == .strict) continue :state .invalid;
+                    self.index += 1;
+                    continue :state .string_literal_double;
+                },
+            },
+            .comment => switch (self.buffer[self.index]) {
+                0 => {
+                    if (self.index != self.buffer.len) {
+                        continue :state .invalid;
+                    }
+                    return .{
+                        .tag = .eof,
+                        .loc = .{
+                            .start = self.index,
+                            .end = self.index,
+                        },
+                    };
+                },
+                '\n' => {
+                    result.loc.start = self.index + 1;
+                    continue :state .start;
+                },
+                '\t', '\r', ' '...'~' => {
+                    self.index += 1;
+                    continue :state .comment;
+                },
+                else => {
+                    if (self.mode == .strict) continue :state .invalid;
+                    self.index += 1;
+                    continue :state .comment;
+                },
+            },
+            .invalid => switch (self.buffer[self.index]) {
+                '\n' => {
+                    self.index += 1;
+                    result.tag = .invalid;
+                },
+                0 => {
+                    result.tag = .invalid;
+                },
+                else => {
+                    self.index += 1;
+                    continue :state .invalid;
+                },
+            },
         }
 
         result.loc.end = self.index;
