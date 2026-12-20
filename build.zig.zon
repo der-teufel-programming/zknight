@@ -1,10 +1,11 @@
 .{
-    .name = "zknight",
-    .version = "0.2.0",
+    .name = .zknight,
+    .version = "0.3.0-dev",
+    .fingerprint = 0x60bf57086ebd9fae,
     .dependencies = .{
         .@"knight-lang" = .{
-            .url = "git+https://github.com/knight-lang/knight-lang.git#5397ed96aefcff7a13b1b5cb84dbdcf033f982b4",
-            .hash = "1220e7865f7f3692913ea3bcb81aa43424752331852dc9cc806e3a7aeb5559cb1b30",
+            .url = "git+https://github.com/knight-lang/knight-lang.git#b20a9f624a0a06dd76fc20b92ef1a033ed89928e",
+            .hash = "N-V-__8AAKviAwCnyXqaK9islx-iQxxogA3GnIN4BJ8HIW4H",
         },
     },
     .paths = .{

@@ -4,7 +4,7 @@ constants: []const Value = &.{},
 variables: []Value = &.{},
 blocks: []const []const Instr = &.{},
 code: []const Instr = &.{},
-stack: std.ArrayListUnmanaged(Value) = .{},
+stack: std.ArrayList(Value) = .empty,
 rand: std.Random,
 gpa: Allocator,
 instr_idx: usize = 0,
@@ -58,7 +58,7 @@ fn last(self: *VM, default: Value.Type) !*Value {
     return &self.stack.items[self.stack.items.len - 1];
 }
 
-pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
+pub fn execute(self: *VM, output: *std.Io.File.Writer, input: anytype) !?u8 {
     // const log = std.log.scoped(.execute);
     while (self.instr_idx < self.code.len) : (self.instr_idx += 1) {
         const instr = self.code[self.instr_idx];
@@ -71,7 +71,7 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
             .null => try self.push(.null),
             .empty_list => try self.push(try self.emptyList()),
             .call => {
-                const block_idx = self.stack.popOrNull() orelse {
+                const block_idx = self.stack.pop() orelse {
                     if (sanitize) return 250;
                     continue;
                 };
@@ -91,7 +91,7 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 }
             },
             .quit => {
-                const value: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const value: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer value.free(self.gpa);
 
                 if (sanitize) {
@@ -101,7 +101,7 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 return @intCast(value.toNumber());
             },
             .length => {
-                const value: Value = self.stack.popOrNull() orelse try self.emptyList();
+                const value: Value = self.stack.pop() orelse try self.emptyList();
                 defer value.free(self.gpa);
 
                 if (sanitize) {
@@ -128,7 +128,7 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 value.number = -value.number;
             },
             .ascii => {
-                const value: Value = self.stack.popOrNull() orelse try self.emptyString();
+                const value: Value = self.stack.pop() orelse try self.emptyString();
                 defer value.free(self.gpa);
 
                 switch (value) {
@@ -142,11 +142,11 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 }
             },
             .box => {
-                const value: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const value: Value = self.stack.pop() orelse .{ .number = 0 };
                 try self.push(.{ .list = try self.gpa.dupe(Value, &.{value}) });
             },
             .head => {
-                const value: Value = self.stack.popOrNull() orelse try self.emptyString();
+                const value: Value = self.stack.pop() orelse try self.emptyString();
                 defer value.free(self.gpa);
 
                 var head: Value = undefined;
@@ -158,7 +158,7 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 try self.push(head);
             },
             .tail => {
-                const value: Value = self.stack.popOrNull() orelse try self.emptyString();
+                const value: Value = self.stack.pop() orelse try self.emptyString();
                 defer value.free(self.gpa);
 
                 switch (value) {
@@ -174,9 +174,9 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 }
             },
             .add => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -210,9 +210,9 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 }
             },
             .sub => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -224,9 +224,9 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 try self.push(.{ .number = arg1.toNumber() - arg2.toNumber() });
             },
             .mult => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -237,16 +237,16 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                     .number => |number| try self.push(.{ .number = number * arg2.toNumber() }),
                     .string => |string| {
                         const str2 = arg2.toNumber();
-                        var value_builder = std.ArrayList([]const u8).init(self.gpa);
-                        defer value_builder.deinit();
-                        try value_builder.appendNTimes(string, @intCast(str2));
+                        var value_builder: std.ArrayList([]const u8) = .empty;
+                        defer value_builder.deinit(self.gpa);
+                        try value_builder.appendNTimes(self.gpa, string, @intCast(str2));
                         try self.push(.{ .string = try std.mem.concat(self.gpa, u8, value_builder.items) });
                     },
                     .list => |list| {
                         const str2: usize = @intCast(arg2.toNumber());
-                        var value_builder = std.ArrayList([]const Value).init(self.gpa);
-                        defer value_builder.deinit();
-                        try value_builder.appendNTimes(list, @intCast(str2));
+                        var value_builder: std.ArrayList([]const Value) = .empty;
+                        defer value_builder.deinit(self.gpa);
+                        try value_builder.appendNTimes(self.gpa, list, @intCast(str2));
                         const new_list = try self.gpa.alloc(Value, list.len * str2);
                         for (new_list, 0..) |*new, idx| {
                             new.* = try list[idx % list.len].dupe(self.gpa);
@@ -257,9 +257,9 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 }
             },
             .mod => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -277,9 +277,9 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 try self.push(result);
             },
             .div => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -294,9 +294,9 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 try self.push(result);
             },
             .exp => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -335,14 +335,14 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                     else => return error.BadExp,
                 }
             },
-            .drop => if (self.stack.popOrNull()) |val| val.free(self.gpa),
+            .drop => if (self.stack.pop()) |val| val.free(self.gpa),
             .dupe => {
-                const value: Value = self.stack.getLastOrNull() orelse .{ .number = 0 };
+                const value: Value = self.stack.last() orelse .{ .number = 0 };
                 try self.push(try value.dupe(self.gpa));
             },
             .jump => |jump_idx| self.instr_idx = jump_idx,
             .cond => |cond_idx| {
-                const condition: Value = self.stack.popOrNull() orelse .{ .bool = false };
+                const condition: Value = self.stack.pop() orelse .{ .bool = false };
                 defer condition.free(self.gpa);
 
                 if (sanitize) {
@@ -355,12 +355,12 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
             .load_variable => |var_idx| try self.push(try self.variables[var_idx].dupe(self.gpa)),
             .store_variable => |var_idx| {
                 self.variables[var_idx].free(self.gpa);
-                self.variables[var_idx] = try self.stack.getLast().dupe(self.gpa);
+                self.variables[var_idx] = try self.stack.last().?.dupe(self.gpa);
             },
             .block => |blk_idx| try self.push(.{ .block = blk_idx }),
             .constant => |const_idx| try self.push(try self.constants[const_idx].dupe(self.gpa)),
             .output => {
-                const arg: Value = self.stack.popOrNull() orelse try self.emptyString();
+                const arg: Value = self.stack.pop() orelse try self.emptyString();
                 defer arg.free(self.gpa);
 
                 if (sanitize) {
@@ -371,7 +371,7 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 defer self.gpa.free(string);
 
                 const backslash_end = if (string.len == 0) false else string[string.len - 1] == '\\';
-                var writer = output.writer();
+                var writer = &output.interface;
                 if (backslash_end) {
                     try writer.writeAll(string[0 .. string.len - 1]);
                 } else {
@@ -384,14 +384,14 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
             .dump => {
                 const arg: Value = self.stack.getLastOrNull() orelse .null;
 
-                const writer = output.writer();
+                const writer = &output.interface;
                 try arg.dump(writer);
                 try output.flush();
             },
             .less => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -402,9 +402,9 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 try self.push(.{ .bool = (try arg1.order(arg2, self.gpa)) == .lt });
             },
             .greater => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -415,9 +415,9 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 try self.push(.{ .bool = (try arg1.order(arg2, self.gpa)) == .gt });
             },
             .equal => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg2.free(self.gpa);
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer arg1.free(self.gpa);
 
                 if (sanitize) {
@@ -427,8 +427,8 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 try self.push(.{ .bool = arg1.equals(arg2) });
             },
             .andthen => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
 
                 if (sanitize) {
                     if (arg1 == .block or arg2 == .block) return 255;
@@ -443,8 +443,8 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 }
             },
             .orthen => {
-                const arg2: Value = self.stack.popOrNull() orelse .{ .number = 0 };
-                const arg1: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const arg2: Value = self.stack.pop() orelse .{ .number = 0 };
+                const arg1: Value = self.stack.pop() orelse .{ .number = 0 };
 
                 if (sanitize) {
                     if (arg1 == .block or arg2 == .block) return 255;
@@ -459,22 +459,22 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 }
             },
             .prompt => {
-                var input_buffer = std.ArrayList(u8).init(self.gpa);
+                var input_buffer: std.Io.Writer.Allocating = .init(self.gpa);
                 defer input_buffer.deinit();
 
-                const input_stream = input_buffer.writer();
+                const input_stream = &input_buffer.writer;
                 var was_eof = false;
-                input.streamUntilDelimiter(input_stream, '\n', null) catch |err| {
+                _ = input.streamDelimiter(input_stream, '\n') catch |err| {
                     switch (err) {
                         error.EndOfStream => was_eof = true,
                         else => return err,
                     }
                 };
 
-                if (input_buffer.items.len == 0 and was_eof) {
+                if (input_buffer.written().len == 0 and was_eof) {
                     try self.push(.null);
                 } else {
-                    const trimmed = std.mem.trimRight(u8, input_buffer.items, "\r");
+                    const trimmed = std.mem.trimEnd(u8, input_buffer.written(), "\r");
                     try self.push(.{ .string = try self.gpa.dupe(u8, trimmed) });
                 }
             },
@@ -482,11 +482,11 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 try self.push(.{ .number = self.rand.intRangeAtMost(isize, 0, std.math.maxInt(isize)) });
             },
             .get => {
-                const len_arg: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const len_arg: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer len_arg.free(self.gpa);
-                const idx_arg: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const idx_arg: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer idx_arg.free(self.gpa);
-                const arg: Value = self.stack.popOrNull() orelse try self.emptyList();
+                const arg: Value = self.stack.pop() orelse try self.emptyList();
                 defer arg.free(self.gpa);
 
                 if (sanitize) {
@@ -511,13 +511,13 @@ pub fn execute(self: *VM, output: anytype, input: anytype) !?u8 {
                 }
             },
             .set => {
-                const new: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const new: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer new.free(self.gpa);
-                const len_arg: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const len_arg: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer len_arg.free(self.gpa);
-                const idx_arg: Value = self.stack.popOrNull() orelse .{ .number = 0 };
+                const idx_arg: Value = self.stack.pop() orelse .{ .number = 0 };
                 defer idx_arg.free(self.gpa);
-                const arg: Value = self.stack.popOrNull() orelse try self.emptyList();
+                const arg: Value = self.stack.pop() orelse try self.emptyList();
                 defer arg.free(self.gpa);
 
                 if (sanitize) {
@@ -696,24 +696,21 @@ pub const Value = union(enum) {
         }
     }
 
-    pub fn dump(self: Value, output: anytype) !void {
+    pub fn dump(self: Value, output: *std.Io.Writer) !void {
         switch (self) {
             .number => |number| try output.print("{}", .{number}),
             .string => |string| {
                 try output.writeAll("\"");
-                var buff = std.io.bufferedWriter(output);
-                var writer = buff.writer();
                 for (string) |char| {
                     switch (char) {
-                        '\t' => try writer.writeAll("\\t"),
-                        '\n' => try writer.writeAll("\\n"),
-                        '\r' => try writer.writeAll("\\r"),
-                        '\\' => try writer.writeAll("\\\\"),
-                        '"' => try writer.writeAll("\\\""),
-                        else => try writer.writeByte(char),
+                        '\t' => try output.writeAll("\\t"),
+                        '\n' => try output.writeAll("\\n"),
+                        '\r' => try output.writeAll("\\r"),
+                        '\\' => try output.writeAll("\\\\"),
+                        '"' => try output.writeAll("\\\""),
+                        else => try output.writeByte(char),
                     }
                 }
-                try buff.flush();
                 try output.writeAll("\"");
             },
             .bool => |value| try output.writeAll(if (value) "true" else "false"),

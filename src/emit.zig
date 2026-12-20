@@ -9,9 +9,9 @@ const VM = @import("VM.zig");
 const assert = std.debug.assert;
 
 pub const Code = struct {
-    code: std.ArrayListUnmanaged(VM.Instr) = .{},
-    blocks: std.ArrayListUnmanaged([]const VM.Instr) = .{},
-    constants: std.ArrayListUnmanaged(VM.Value) = .{},
+    code: std.ArrayList(VM.Instr) = .empty,
+    blocks: std.ArrayList([]const VM.Instr) = .empty,
+    constants: std.ArrayList(VM.Value) = .empty,
     variable_count: usize = 0,
 
     pub fn deinit(self: *Code, gpa: Allocator) void {

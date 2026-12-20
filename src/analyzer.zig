@@ -3,7 +3,7 @@ const Ast = @import("parser.zig").Ast;
 const Node = Ast.Node;
 
 pub const Info = struct {
-    variables: std.StringHashMapUnmanaged(u32) = .{},
+    variables: std.hash_map.String(u32) = .empty,
 
     pub fn deinit(self: *Info, gpa: std.mem.Allocator) void {
         self.variables.deinit(gpa);
